@@ -265,7 +265,9 @@
       font-weight: 500;
     }
     .data-table tr:last-child td { border-bottom: none; padding-bottom: 0; }
-    .data-table td.val { text-align: right; font-family: 'JetBrains Mono', monospace; }
+    .data-table .val { text-align: right; padding-left: 8px; }
+    .data-table td.val { font-family: 'JetBrains Mono', monospace; }
+    .promo-section .strike-price { margin-right: 0; }
 
         
     /* Minimalist Toggle */
@@ -436,6 +438,18 @@
       .modal-content { margin-top: 20px; max-height: none; }
       
       .data-table th, .data-table td { padding: 12px 0; font-size: 12px; }
+      .data-table th { font-size: 10px; letter-spacing: 0; }
+      .data-table .val { padding-left: 6px; }
+      .promo-section { padding: 20px 16px !important; }
+      .badge-pill { white-space: nowrap; }
+
+      /* 16px keeps iOS from zooming in when a field gets focus */
+      .form-group input, .form-group select { font-size: 16px; min-width: 0; width: 100%; min-height: 48px; }
+      .form-group input[type=range] { min-height: 0; height: 44px; }
+      input[type=range]::-webkit-slider-thumb { height: 24px; width: 24px; margin-top: -10px; }
+      .preset-btn, .tab-btn { min-height: 44px; }
+      .modal-close { min-width: 44px; min-height: 44px; margin: -10px -12px -10px 0; font-size: 24px; }
+      .copy-btn { min-height: 40px; min-width: 64px; }
     }
   </style>
   <script src="js/pricing-config.js"></script>
@@ -486,7 +500,7 @@
     </div>
     <!-- PROMO PAKET AKTIVITAS SECTION (LANGSUNG DI HALAMAN UTAMA) -->
     <div class="promo-section" style="background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 24px; margin-top: 10px;">
-      <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px;">
+      <div style="display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; align-items: center; margin-bottom: 8px;">
         <h2 style="font-size: 20px; font-weight: 600; letter-spacing: -0.5px; margin: 0;">Promo Paket Aktivitas</h2>
         <span class="badge-pill">Hemat s/d 720k</span>
       </div>
@@ -639,7 +653,7 @@
             </div>
             <input type="range" id="order-pace" min="180" max="600" step="5" value="330" oninput="updatePaceVal(); calcPrice()">
             <div id="pace-tier-badge" style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted); margin-top: 4px;">
-              Biaya Pace: +Rp 20.000 (Pace 5:00–5:50)
+              Biaya Pace: 5:00–5:50 /km (+Rp 20.000)
             </div>
           </div>
           
@@ -713,7 +727,7 @@
         <div id="order-result" style="display: none; margin-top: 24px; border-top: 1px solid var(--border); padding-top: 24px;">
           <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 12px;">Format berhasil dibuat. Silakan salin teks ini dan lanjutkan ke TikTok:</p>
           <div style="position: relative; background: var(--bg); border: 1px solid var(--border); padding: 16px; border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--text); line-height: 1.6;">
-            <button type="button" onclick="copyGeneratedFormat(this)" style="position: absolute; top: 8px; right: 8px; background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 11px; font-family: 'Inter', sans-serif; transition: all 0.2s ease;">Copy</button>
+            <button type="button" class="copy-btn" onclick="copyGeneratedFormat(this)" style="float: right; margin: 0 0 8px 8px; background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 11px; font-family: 'Inter', sans-serif; transition: all 0.2s ease;">Copy</button>
             <div id="generated-text" style="white-space: pre-wrap;"></div>
           </div>
         </div>
@@ -817,7 +831,7 @@
               </tr>
               <tr>
                 <td>Pace 5:01 – 5:50 /km</td>
-                <td class="val">Konfigurasi Admin</td>
+                <td class="val" id="price-hr-mid">+ Rp 5.000 (Opsional)</td>
               </tr>
               <tr>
                 <td>Sumber Data</td>
@@ -991,18 +1005,21 @@
     function updateSportType() {
       const sport = document.getElementById("order-sport").value;
       const paceSlider = document.getElementById("order-pace");
+      const wasBike = paceSlider.max === "50";
       
+      // Speed and pace use different units, so start from the default when switching between them.
+      // (The browser clamps the old value to the new range: 50 km/h, or a 3:00 pace with its extra fee.)
       if (sport === "Sepeda") {
           paceSlider.min = 10;
           paceSlider.max = 50;
           paceSlider.step = 1;
-          if (paceSlider.value > 50 || paceSlider.value < 10) paceSlider.value = 25;
+          if (!wasBike) paceSlider.value = 25;
           document.getElementById("pace-title").innerText = "Target Kecepatan";
       } else {
           paceSlider.min = 180; // 3:00 /km
           paceSlider.max = 600; // 10:00 /km
           paceSlider.step = 5;
-          if (paceSlider.value < 180 || paceSlider.value > 600) paceSlider.value = 330; // 5:30
+          if (wasBike) paceSlider.value = 330; // 5:30
           document.getElementById("pace-title").innerText = "Target Pace";
       }
       updatePaceVal();
@@ -1048,7 +1065,7 @@
       if (sport === "Sepeda") {
         badge.innerText = "Kecepatan Sepeda Standar (Tanpa Biaya Tambahan)";
       } else {
-        badge.innerText = "Biaya Pace: " + (res.paceFee > 0 ? "+" + res.paceFeeFormatted : "Gratis") + " (" + res.paceTierLabel + ")";
+        badge.innerText = "Biaya Pace: " + res.paceTierLabel;
       }
 
       // Update HR toggle state & hint
@@ -1058,7 +1075,7 @@
         hrHint.style.color = "#22c55e";
       } else {
         const midRule = PRICING_CONFIG.heartRate.getMidPaceRule();
-        if (paceVal <= 350 && paceVal > 300 && midRule === "free") {
+        if (sport !== "Sepeda" && paceVal <= 350 && paceVal > 300 && midRule === "free") {
           hrHint.innerText = "Pace 5:01–5:50: Gratis (promo)";
           hrHint.style.color = "#22c55e";
         } else {
@@ -1119,8 +1136,23 @@
     }
 
     function copyGeneratedFormat(btn) {
-      const text = document.getElementById("generated-text").innerText;
-      navigator.clipboard.writeText(text).then(() => {
+      const textEl = document.getElementById("generated-text");
+
+      // In-app browsers (TikTok, Instagram) often block the clipboard API
+      const copyBySelection = () => {
+        const range = document.createRange();
+        range.selectNodeContents(textEl);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        if (!document.execCommand("copy")) throw new Error("copy blocked");
+        selection.removeAllRanges();
+      };
+      const copied = navigator.clipboard
+        ? navigator.clipboard.writeText(textEl.innerText).catch(copyBySelection)
+        : new Promise(resolve => resolve(copyBySelection()));
+
+      copied.then(() => {
         btn.innerText = "Copied!";
         btn.style.color = "var(--accent)";
         btn.style.borderColor = "var(--accent)";
@@ -1129,6 +1161,8 @@
           btn.style.color = "var(--text-muted)";
           btn.style.borderColor = "var(--border)";
         }, 2000);
+      }).catch(() => {
+        btn.innerText = "Tekan lama teks"; // still selected, so the user can copy it by hand
       });
     }
 
@@ -1144,6 +1178,9 @@
       document.getElementById(id).classList.add("active");
       if (id === 'order-modal') {
         calcPrice();
+      }
+      if (id === 'price-modal' && PRICING_CONFIG.heartRate.getMidPaceRule() === 'free') {
+        document.getElementById('price-hr-mid').innerText = 'Gratis (Promo)';
       }
     }
     function closeModal(id) {
