@@ -9,8 +9,8 @@ const App = (() => {
   let state = {
     mode: 'upload',
     sport: 'Biking',
-    parsedData: null,
     originalTrackpoints: [],
+    uploadedTrackpoints: [], // as loaded from a file, to undo waypoint edits
     routeData: null,
     isDrawMode: false,
     clonedStream: null,
@@ -21,6 +21,8 @@ const App = (() => {
 
   const $ = (id) => document.getElementById(id);
   const $$ = (sel) => document.querySelectorAll(sel);
+
+  const DEFAULT_SPEEDS = { Biking: 25, Running: 10, Walking: 5 }; // km/h
 
   // --- UI Helpers ---
 
@@ -40,18 +42,36 @@ const App = (() => {
     return { val: speedKmh.toFixed(1), unit: 'km/h' };
   }
 
+  function getTargetSpeed() {
+    const speed = parseFloat($('ctrl-target-speed').value);
+    return speed > 0 ? speed : DEFAULT_SPEEDS[state.sport];
+  }
+
+  // Value for a datetime-local input, in the user's time zone
+  function toLocalInputValue(date) {
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
+
+  function setThemeLabel(toggle, theme) {
+    toggle.innerHTML = theme === 'dark'
+      ? '☀️<span class="btn-label">Light Mode</span>'
+      : '🌙<span class="btn-label">Dark Mode</span>';
+  }
+
   function init() {
+    if (!$('map-container')) return; // login screen
+
     const themeToggle = document.getElementById('theme-toggle');
     const currentTheme = localStorage.getItem('theme') || 'light';
     document.documentElement.setAttribute('data-theme', currentTheme);
     if (themeToggle) {
-      themeToggle.textContent = currentTheme === 'dark' ? '☀️ Light Mode' : '🌙 Dark Mode';
+      setThemeLabel(themeToggle, currentTheme);
       themeToggle.addEventListener('click', () => {
         const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
         const newTheme = isDark ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', newTheme);
         localStorage.setItem('theme', newTheme);
-        themeToggle.textContent = newTheme === 'dark' ? '☀️ Light Mode' : '🌙 Dark Mode';
+        setThemeLabel(themeToggle, newTheme);
       });
     }
 
@@ -67,16 +87,14 @@ const App = (() => {
     bindReviewModal();
     bindCadencePowerToggles();
 
-    const now = new Date();
-    now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
-    $('ctrl-start-time').value = now.toISOString().slice(0, 16);
+    $('ctrl-start-time').value = toLocalInputValue(new Date());
 
     $('btn-snap-roads').addEventListener('click', () => {
       const btn = $('btn-snap-roads');
       const isSnap = MapPreview.isSnapEnabled();
       MapPreview.setSnapToRoads(!isSnap);
       btn.textContent = !isSnap ? 'Snap: ON' : 'Snap: OFF';
-      if (!isSnap) btn.classList.remove('active'); else btn.classList.add('active');
+      btn.classList.toggle('active', !isSnap);
     });
     $('btn-freehand').addEventListener('click', () => {
       const btn = $('btn-freehand');
@@ -86,7 +104,7 @@ const App = (() => {
     $('btn-undo').addEventListener('click', () => MapPreview.undo());
     $('btn-redo').addEventListener('click', () => MapPreview.redo());
 
-    updateStatus('Ready - Upload a TCX file or draw a route');
+    updateStatus('Ready - Upload a TCX/GPX file or draw a route');
 
     // Strava API Bindings
     const btnSettings = $('btn-settings');
@@ -189,8 +207,8 @@ const App = (() => {
   function bindAccordion() {
     $$('.accordion-header').forEach(header => {
       header.addEventListener('click', () => {
-        const item = header.parentElement;
-        item.classList.toggle('active');
+        const isOpen = header.parentElement.classList.toggle('active');
+        header.setAttribute('aria-expanded', isOpen);
       });
     });
   }
@@ -202,69 +220,61 @@ const App = (() => {
   }
 
   function setMode(mode) {
+    const isDraw = mode === 'draw';
+    const hasRoute = state.originalTrackpoints.length > 0;
     state.mode = mode;
-    $$('.mode-tab').forEach(t => t.classList.remove('active'));
-    $(`tab-${mode}`).classList.add('active');
+    state.isDrawMode = isDraw;
+    $$('.mode-tab').forEach(t => t.classList.toggle('active', t.dataset.mode === mode));
 
-    if (mode === 'upload') {
-      $('upload-zone').style.display = '';
-      $('draw-mode-banner').classList.remove('visible');
-      $('draw-controls').style.display = 'none';
-      $('btn-edit-uploaded').style.display = state.originalTrackpoints.length > 0 ? 'inline-flex' : 'none';
-        if($('btn-freehand')) $('btn-freehand').style.display = 'none';
-        if($('btn-snap-roads')) $('btn-snap-roads').style.display = 'none';
-        MapPreview.setDrawMode(false);
-      state.isDrawMode = false;
-    } else {
-      $('upload-zone').style.display = 'none';
-      $('draw-mode-banner').classList.add('visible');
-      $('draw-controls').style.display = 'block';
-      $('btn-edit-uploaded').style.display = 'none';
-        if($('btn-freehand')) $('btn-freehand').style.display = 'inline-block';
-        if($('btn-snap-roads')) $('btn-snap-roads').style.display = 'inline-block';
-        MapPreview.setDrawMode(true, state.sport);
-      state.isDrawMode = true;
-      MapPreview.clearRoutes();
-      clearStats();
-      updateStatus('Draw mode - Click map to add waypoints');
-    }
+    $('upload-zone').style.display = isDraw ? 'none' : '';
+    $('draw-mode-banner').classList.toggle('visible', isDraw);
+    $('draw-controls').style.display = isDraw ? 'block' : 'none';
+    $('btn-edit-uploaded').style.display = !isDraw && hasRoute ? '' : 'none';
+    $('btn-freehand').style.display = isDraw ? '' : 'none';
+    $('btn-snap-roads').style.display = isDraw ? '' : 'none';
+
+    // The current route stays in place, so switching tabs never loses or changes it
+    MapPreview.setDrawMode(isDraw, state.sport);
+    if (isDraw) updateStatus(hasRoute ? 'Edit mode - Move or add waypoints' : 'Draw mode - Tap the map to add waypoints');
     MapPreview.invalidateSize();
+  }
+
+  function setSport(sport) {
+    state.sport = sport;
+    $$('.sport-btn').forEach(b => b.classList.toggle('active', b.dataset.sport === sport));
+    const isPace = sport === 'Running' || sport === 'Walking';
+    ['lbl-orig-avg-spd', 'lbl-mod-avg-spd'].forEach(id => { $(id).textContent = isPace ? 'Avg Pace' : 'Avg Spd'; });
+    ['lbl-orig-max-spd', 'lbl-mod-max-spd'].forEach(id => { $(id).textContent = isPace ? 'Max Pace' : 'Max Spd'; });
+  }
+
+  function setTargetSpeed(speedKmh) {
+    $('ctrl-target-speed').value = speedKmh.toFixed(1);
   }
 
   function bindSportSelectorEvents() {
     $$('.sport-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        $$('.sport-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        state.sport = btn.dataset.sport;
-
-        const pacingGroup = $('pacing-group');
-        if (pacingGroup) { pacingGroup.style.display = "block"; }
-
-        const defaults = { Biking: 25.0, Running: 10.0, Walking: 5.0 };
-        $('ctrl-target-speed').value = defaults[state.sport];
-        
-        const f = formatSpeedUI(defaults[state.sport]);
-        updateControlValue('target-speed-value', `${f.val} ${f.unit}`);
-        
-        ['lbl-orig-avg-spd', 'lbl-mod-avg-spd'].forEach(id => {
-          const el = $(id); if (el) el.textContent = (state.sport === 'Running' || state.sport === 'Walking') ? 'Avg Pace' : 'Avg Spd';
-        });
-        ['lbl-orig-max-spd', 'lbl-mod-max-spd'].forEach(id => {
-          const el = $(id); if (el) el.textContent = (state.sport === 'Running' || state.sport === 'Walking') ? 'Max Pace' : 'Max Spd';
-        });
-
-        if(state.isDrawMode) MapPreview.calculateRoute(state.sport);
-        else displayModifiedPreview();
+        setSport(btn.dataset.sport);
+        setTargetSpeed(DEFAULT_SPEEDS[state.sport]);
+        MapPreview.setSport(state.sport);
+        displayModifiedPreview();
       });
     });
   }
 
   function bindUploadEvents() {
-    const uploadZone = $('upload-zone');
+    const uploadZone = $('upload-zone'); // a <label> for the file input
     const fileInput = $('file-input');
-    uploadZone.addEventListener('click', () => fileInput.click());
-    fileInput.addEventListener('change', (e) => { if (e.target.files.length > 0) handleFile(e.target.files[0]); });
+
+    // Phone file pickers do not know .gpx/.tcx and grey those files out
+    if (window.matchMedia('(pointer: coarse)').matches) {
+      fileInput.removeAttribute('accept');
+    }
+
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files.length > 0) handleFile(fileInput.files[0]);
+      fileInput.value = ''; // so the same file can be chosen again
+    });
     uploadZone.addEventListener('dragover', (e) => { e.preventDefault(); uploadZone.classList.add('drag-over'); });
     uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('drag-over'));
     uploadZone.addEventListener('drop', (e) => {
@@ -273,113 +283,114 @@ const App = (() => {
     });
   }
 
+  function setUploadZone(icon, text, hint, hasFile) {
+    const uploadZone = $('upload-zone');
+    uploadZone.classList.toggle('has-file', hasFile);
+    uploadZone.querySelector('.upload-icon').textContent = icon;
+    uploadZone.querySelector('.upload-text').textContent = text;
+    uploadZone.querySelector('.upload-hint').textContent = hint;
+  }
+
+  // Goes by content, not extension: phones may save the file as "route.gpx.xml" or "route.gpx.txt"
+  function detectParser(text) {
+    if (/<(\w+:)?gpx[\s>]/i.test(text)) return GPXParser;
+    if (/<(\w+:)?TrainingCenterDatabase[\s>]/i.test(text)) return TCXParser;
+    return null;
+  }
+
   function handleFile(file) {
-    const ext = file.name.toLowerCase().split('.').pop();
-    if (ext !== 'tcx' && ext !== 'gpx') { showToast('Please upload a .tcx or .gpx file', 'error'); return; }
-    const isGpx = ext === 'gpx';
-    updateStatus(isGpx ? 'Parsing GPX file...' : 'Parsing TCX file...');
+    if (/\.zip$/i.test(file.name)) {
+      showToast('Extract the .zip first, then upload the .gpx or .tcx file', 'error');
+      return;
+    }
+    updateStatus(`Reading ${file.name}...`);
     const reader = new FileReader();
+    reader.onerror = () => {
+      showToast('Could not read the file', 'error');
+      updateStatus('Could not read the file');
+    };
     reader.onload = (e) => {
       try {
-        state.parsedData = isGpx ? GPXParser.parse(e.target.result) : TCXParser.parse(e.target.result);
-        state.originalTrackpoints = isGpx ? GPXParser.getAllTrackpoints(state.parsedData) : TCXParser.getAllTrackpoints(state.parsedData);
-        if (state.originalTrackpoints.length === 0) { showToast('No trackpoints found', 'error'); return; }
-
-        if (state.parsedData.activities.length > 0) {
-          const fileSport = state.parsedData.activities[0].sport;
-          if (['Biking', 'Running', 'Walking'].includes(fileSport)) {
-            state.sport = fileSport;
-            $$('.sport-btn').forEach(b => b.classList.toggle('active', b.dataset.sport === fileSport));
-          }
-        }
-
-        const summary = state.parsedData.activities[0].summary;
-        let calculatedSpeed = summary.avgSpeed * 3.6;
-        if (calculatedSpeed <= 0) {
-            const fileSport = state.parsedData.activities[0].sport;
-            if (fileSport === 'Running') calculatedSpeed = 10;
-            else if (fileSport === 'Walking') calculatedSpeed = 5;
-            else calculatedSpeed = 25;
-        }
-
-        // Route-only files have no <time>: build a timeline from the chosen start time
-        const startInput = new Date($('ctrl-start-time').value);
-        const startTime = (isNaN(startInput.getTime()) ? new Date() : startInput).toISOString();
-        state.originalTrackpoints = RouteEngine.ensureTimestamps(state.originalTrackpoints, calculatedSpeed, startTime);
-
-        displayOriginalStats();
-
-        const avgSpd = calculatedSpeed.toFixed(1);
-        $('ctrl-target-speed').value = avgSpd;
-        
-        const f = formatSpeedUI(parseFloat(avgSpd));
-        updateControlValue('target-speed-value', `${f.val} ${f.unit}`);
-
-        displayModifiedPreview();
-        MapPreview.displayRoute(state.originalTrackpoints, 'original');
-
-        if (state.originalTrackpoints && state.originalTrackpoints.length > 0) {
-          const rawWps = state.originalTrackpoints
-            .filter(tp => tp.position && !isNaN(tp.position.latitudeDegrees) && !isNaN(tp.position.longitudeDegrees))
-            .map(tp => ({ lat: tp.position.latitudeDegrees, lng: tp.position.longitudeDegrees }));
-
-          if (rawWps.length > 0) {
-            let simplified = rawWps;
-            if (rawWps.length > 30 && typeof RouteSimplifier !== 'undefined') {
-              let epsilon = 0.0001;
-              for (let i = 0; i < 20; i++) {
-                simplified = RouteSimplifier.ramerDouglasPeucker(rawWps, epsilon);
-                if (simplified.length <= 40) break;
-                epsilon += 0.0002;
-              }
-            }
-            MapPreview.loadWaypoints(simplified);
-          }
-        }
-
-        const uploadZone = $('upload-zone');
-        uploadZone.classList.add('has-file');
-        uploadZone.querySelector('.upload-icon').textContent = 'Success';
-        uploadZone.querySelector('.upload-text').textContent = file.name;
-        uploadZone.querySelector('.upload-hint').textContent = `${state.originalTrackpoints.length} trackpoints`;
-
-        if (state.originalTrackpoints[0].time) {
-          try {
-            const dt = new Date(state.originalTrackpoints[0].time);
-            if (!isNaN(dt.getTime())) {
-              dt.setMinutes(dt.getMinutes() - dt.getTimezoneOffset());
-              $('ctrl-start-time').value = dt.toISOString().slice(0, 16);
-            }
-          } catch(e) { /* no valid time in file, use default */ }
-        }
-
-        $('btn-generate').disabled = false;
-        $('btn-edit-uploaded').style.display = 'inline-flex';
-        showToast('Loaded successfully', 'success');
-        updateStatus(`File loaded - ${file.name}`);
+        loadActivityFile(file.name, e.target.result);
       } catch (err) {
+        console.error(err);
         showToast('Parse failed: ' + err.message, 'error');
+        updateStatus('Parse failed');
       }
     };
     reader.readAsText(file);
   }
 
+  function loadActivityFile(fileName, text) {
+    const parser = detectParser(text);
+    if (!parser) throw new Error('not a .tcx or .gpx file');
+
+    const parsedData = parser.parse(text);
+    let trackpoints = parser.getAllTrackpoints(parsedData);
+    if (!trackpoints.some(tp => tp.position)) throw new Error('no GPS points in this file');
+
+    const activity = parsedData.activities[0];
+    setSport(DEFAULT_SPEEDS[activity.sport] ? activity.sport : state.sport);
+    MapPreview.setDrawMode(state.isDrawMode, state.sport);
+
+    const avgSpeedKmh = activity.summary.avgSpeed * 3.6;
+    const speedKmh = avgSpeedKmh > 0 ? avgSpeedKmh : DEFAULT_SPEEDS[state.sport];
+    setTargetSpeed(speedKmh);
+
+    // Route-only files have no <time>: build a timeline from the chosen start time
+    const startInput = new Date($('ctrl-start-time').value);
+    const startTime = isNaN(startInput.getTime()) ? new Date() : startInput;
+    trackpoints = RouteEngine.ensureTimestamps(trackpoints, speedKmh, startTime.toISOString());
+
+    showLoadedTrack(trackpoints);
+    displayModifiedPreview();
+
+    setUploadZone('Success', fileName, `${trackpoints.length} trackpoints - tap to change`, true);
+    showToast('Loaded successfully', 'success');
+    updateStatus(`File loaded - ${fileName}`);
+
+    // On phones the map is below the upload form
+    if (window.matchMedia('(max-width: 768px)').matches) {
+      $('map-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  // Makes a complete track (from a file or the cloud) the current route
+  function showLoadedTrack(trackpoints) {
+    state.originalTrackpoints = trackpoints;
+    state.uploadedTrackpoints = trackpoints;
+    $('ctrl-start-time').value = toLocalInputValue(new Date(trackpoints[0].time));
+    MapPreview.clearRoutes();
+    MapPreview.loadWaypoints(RouteSimplifier.simplifyToWaypoints(trackpoints, 40));
+    MapPreview.displayRoute(trackpoints, 'original');
+    displayOriginalStats();
+    updateRouteDistance();
+    $('btn-generate').disabled = false;
+    $('btn-edit-uploaded').style.display = state.isDrawMode ? 'none' : '';
+  }
+
+  function updateRouteDistance() {
+    const stats = calcStats(state.originalTrackpoints);
+    $('route-distance').textContent = `${stats ? stats.distanceKm.toFixed(2) : 0} km`;
+  }
+
   function bindDrawModeEvents() {
-    $('btn-edit-uploaded').addEventListener('click', () => {
-      if (!state.originalTrackpoints || state.originalTrackpoints.length === 0) return;
-      const waypoints = RouteSimplifier.simplifyToWaypoints(state.originalTrackpoints, 40);
-      MapPreview.clearRoutes();
-      waypoints.forEach(wp => MapPreview.addWaypoint(wp));
-      setMode('draw');
-    });
-    
+    $('btn-edit-uploaded').addEventListener('click', () => setMode('draw'));
+
     $('btn-clear-waypoints').addEventListener('click', () => {
       MapPreview.clearWaypoints();
-      MapPreview.clearRoutes();
-      state.originalTrackpoints = [];
-      clearStats();
-      $('btn-generate').disabled = true;
+      state.uploadedTrackpoints = [];
+      clearRoute();
+      $('btn-edit-uploaded').style.display = 'none';
+      setUploadZone('Upload', 'Drop a TCX / GPX file here or tap to browse', '.tcx or .gpx files from Strava, Garmin, etc.', false);
     });
+  }
+
+  function clearRoute() {
+    state.originalTrackpoints = [];
+    MapPreview.clearRoutes();
+    clearStats();
+    updateRouteDistance();
   }
 
   // --- Generate: now opens review modal instead of downloading ---
@@ -439,17 +450,9 @@ const App = (() => {
     const tps = state.lastGeneratedTps;
     if (!tps || tps.length === 0) return;
 
-    let sourceData = state.parsedData;
-    if (state.mode === 'draw' || !sourceData) {
-      const startTime = tps.length > 0 ? tps[0].time : new Date().toISOString();
-      sourceData = TCXGenerator.createEmptyActivity(state.sport, startTime);
-    } else {
-      sourceData.activities[0].sport = state.sport;
-    }
-
+    // All laps are merged into one, because the trackpoints already cover the whole activity
+    const sourceData = TCXGenerator.createEmptyActivity(state.sport, tps[0].time);
     sourceData.activities[0].laps[0].tracks[0].trackpoints = tps;
-    sourceData.activities[0].id = tps[0].time;
-    sourceData.activities[0].laps[0].startTime = tps[0].time;
 
     // Calculate calories to inject into the sourceData before generating TCX/FIT
     const stats = calcStats(tps);
@@ -477,7 +480,7 @@ const App = (() => {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 10000); // Safari on iOS reads the blob after the click
 
     showToast('File Downloaded', 'success');
     updateStatus('Download complete');
@@ -613,12 +616,12 @@ const App = (() => {
   }
 
   function estimateCalories(tps, stats, userWeight) {
+    const weight = userWeight || 72;
     const hrData = extractHRData(tps);
     const durationMin = stats.movingTimeSec / 60;
     if (hrData.count > 0 && hrData.avg > 0) {
       // Keytel formula (simplified)
       const hr = hrData.avg;
-      const weight = userWeight || 72;
       const cal = durationMin * (0.6309 * hr + 0.1988 * weight + 0.2017 * 30 - 55.0969) / 4.184;
       return Math.round(Math.max(cal, durationMin * 4));
     }
@@ -994,10 +997,8 @@ const App = (() => {
   }
 
   function bindControlEvents() {
-    bindSlider('ctrl-target-speed', 'target-speed-value', v => { const f = formatSpeedUI(parseFloat(v)); return `${f.val} ${f.unit}`; });
     bindSlider('ctrl-trim-start', 'trim-start-value', v => `${v}%`);
     bindSlider('ctrl-trim-end', 'trim-end-value', v => `${v}%`);
-    bindSlider('ctrl-loop-count', 'loop-count-value', v => `${v}×`);
     bindSlider('ctrl-elev-offset', 'elev-offset-value', v => `${v>0?'+':''}${v}m`);
     bindSlider('ctrl-sidewalk-offset', 'sidewalk-offset-value', v => `${v>0?'+':''}${v}m`);
     bindSlider('ctrl-gps-jitter', 'gps-jitter-value', v => `${v}%`);
@@ -1008,7 +1009,8 @@ const App = (() => {
 
     let timer;
     ['ctrl-target-speed','ctrl-trim-start','ctrl-trim-end','ctrl-loop-count','ctrl-elev-offset','ctrl-reverse',
-     'ctrl-start-time','ctrl-sidewalk-offset','ctrl-gps-jitter','ctrl-speed-noise','ctrl-add-stops','ctrl-warmup','ctrl-target-hr', 'ctrl-pacing-strategy'].forEach(id => {
+     'ctrl-start-time','ctrl-sidewalk-offset','ctrl-gps-jitter','ctrl-speed-noise','ctrl-add-stops','ctrl-warmup','ctrl-target-hr', 'ctrl-pacing-strategy',
+     'ctrl-max-speed','ctrl-pause-handling','ctrl-hr-enabled','ctrl-max-hr','ctrl-resting-hr'].forEach(id => {
       const el = $(id);
       if (el) {
         el.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => displayModifiedPreview(), 200); });
@@ -1026,16 +1028,17 @@ const App = (() => {
   }
 
   function onRouteCalculated(routeData) {
-    if (!routeData) return;
     state.routeData = routeData;
-    
-    const trackpoints = RouteEngine.generateTrackpointsFromRoute(
-      routeData.coordinates,
-      state.sport,
-      18
-    );
-    
-    state.originalTrackpoints = trackpoints;
+    if (!routeData) { clearRoute(); return; }
+    if (routeData.restoreUploaded) {
+      state.originalTrackpoints = state.uploadedTrackpoints;
+      MapPreview.displayRoute(state.originalTrackpoints, 'original');
+    } else {
+      state.originalTrackpoints = RouteEngine.generateTrackpointsFromRoute(routeData.coordinates);
+      MapPreview.clearRoutes();
+      if (routeData.snapFailed) showToast('Road snapping failed, using straight lines', 'error');
+    }
+    updateRouteDistance();
     displayModifiedPreview();
   }
 
@@ -1066,7 +1069,7 @@ const App = (() => {
 
     const pacingEl = $('ctrl-pacing-strategy');
     const pacingVal = pacingEl ? pacingEl.value : 'even';
-    const targetSpeedKmh = parseFloat($('ctrl-target-speed').value);
+    const targetSpeedKmh = getTargetSpeed();
 
     tps = RealismEngine.applyAll(tps, {
       gpsJitter: parseFloat($('ctrl-gps-jitter').value) / 100,
@@ -1152,7 +1155,7 @@ const App = (() => {
           );
         }
       }
-      const targetSpeedMs = parseFloat($('ctrl-target-speed').value) / 3.6;
+      const targetSpeedMs = getTargetSpeed() / 3.6;
       totalTimeSec = targetSpeedMs > 0 ? totalDist / targetSpeedMs : 0;
     }
     
@@ -1206,7 +1209,6 @@ const App = (() => {
   }
 
   function displayOriginalStats() {
-    if (!state.parsedData) return;
     const stats = calcStats(state.originalTrackpoints);
     
     if (stats) {
@@ -1228,33 +1230,28 @@ const App = (() => {
 
   function displayModifiedPreview() {
     const tps = getModifiedTrackpoints();
-        
     if (tps.length === 0) return;
 
-    const stats = calcStats(tps);
-    if (stats) {
-      $('mod-distance').innerHTML = `${stats.distanceKm.toFixed(2)}<span class="stat-unit">km</span>`;
-      $('mod-duration').textContent = formatDuration(stats.totalTimeSec);
-      if ($('mod-moving-time')) $('mod-moving-time').textContent = formatDuration(stats.movingTimeSec);
-      
-      const fAvg = formatSpeedUI(stats.avgSpeedKmh);
-      $('mod-avg-speed').innerHTML = `${fAvg.val}<span class="stat-unit">${fAvg.unit}</span>`;
-      
-      if ($('mod-max-speed')) {
-        const fMax = formatSpeedUI(stats.maxSpeedKmh);
-        $('mod-max-speed').innerHTML = `${fMax.val}<span class="stat-unit">${fMax.unit}</span>`;
-      }
-
-      let totalHr = 0, countHr = 0;
-      tps.forEach(tp => {
-        if (tp.heartRateBpm) { totalHr += tp.heartRateBpm; countHr++; }
-      });
-      const avgHr = countHr > 0 ? Math.round(totalHr / countHr) : '--';
-      $('mod-avg-hr').innerHTML = `${avgHr}<span class="stat-unit">bpm</span>`;
-    }
-
+    displayModifiedStats(tps);
     MapPreview.displayRoute(tps, 'modified');
     $('btn-generate').disabled = false;
+  }
+
+  function displayModifiedStats(tps) {
+    const stats = calcStats(tps);
+    if (!stats) return;
+
+    $('mod-distance').innerHTML = `${stats.distanceKm.toFixed(2)}<span class="stat-unit">km</span>`;
+    $('mod-duration').textContent = formatDuration(stats.totalTimeSec);
+    $('mod-moving-time').textContent = formatDuration(stats.movingTimeSec);
+
+    const fAvg = formatSpeedUI(stats.avgSpeedKmh);
+    $('mod-avg-speed').innerHTML = `${fAvg.val}<span class="stat-unit">${fAvg.unit}</span>`;
+    const fMax = formatSpeedUI(stats.maxSpeedKmh);
+    $('mod-max-speed').innerHTML = `${fMax.val}<span class="stat-unit">${fMax.unit}</span>`;
+
+    const hr = extractHRData(tps);
+    $('mod-avg-hr').innerHTML = `${hr.count > 0 ? hr.avg : '--'}<span class="stat-unit">bpm</span>`;
   }
 
   function clearStats() {
@@ -1291,21 +1288,20 @@ const App = (() => {
         saveBtn.disabled = true;
         saveBtn.textContent = 'Menyimpan...';
         try {
-          await window.FirebaseClient.saveActivity(name, state);
+          await window.FirebaseClient.saveActivity(name, { ...state, stats: calcStats(state.lastGeneratedTps) });
           showToast('Tersimpan di Cloud!', 'success');
         } catch (e) {
           showToast('Gagal menyimpan', 'error'); alert('Simpan Error: ' + e.message); console.error(e);
         } finally {
           saveBtn.disabled = false;
-          saveBtn.innerHTML = '&#128190; Save to Cloud';
+          saveBtn.innerHTML = '&#128190; Save Cloud';
         }
       });
     }
 
-    console.log('binding cloudBtn:', cloudBtn, 'cloudModal:', cloudModal);
     if (cloudBtn && cloudModal) {
       cloudBtn.addEventListener('click', async () => {
-        cloudModal.style.display = 'flex'; console.log('cloudBtn clicked!');
+        cloudModal.style.display = 'flex';
         cloudList.innerHTML = '<p style="text-align:center;">Memuat data...</p>';
         try {
           if (!window.FirebaseClient) throw new Error('Firebase client not loaded');
@@ -1317,93 +1313,72 @@ const App = (() => {
           }
           list.forEach(item => {
             const div = document.createElement('div');
-            div.style.cssText = 'display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.05); padding:10px; border-radius:8px; border:1px solid var(--border-glass); margin-bottom:8px;';
+            div.className = 'cloud-row';
             const dateStr = item.createdAt.toLocaleDateString('id-ID', {day:'numeric',month:'short',year:'numeric'});
-            const dist = item.distance || 0;
+            const distStr = item.distance ? `${item.distance.toFixed(1)} km` : '';
             div.innerHTML = `
-              <div>
-                <strong>${item.name}</strong><br>
-                <small style="color:var(--text-muted)">${item.sport} &bull; ${dist.toFixed(1)} km &bull; ${dateStr}</small>
+              <div class="cloud-row-info">
+                <strong></strong>
+                <small></small>
               </div>
-              <div style="display:flex; gap:8px;">
-                <button class="btn btn-primary" style="padding:4px 8px; font-size:0.8rem;" onclick="window.loadCloudRoute('${item.id}')">Muat</button>
-                <button class="btn btn-secondary" style="padding:4px 8px; font-size:0.8rem; background:var(--danger); border-color:var(--danger);" onclick="window.deleteCloudRoute('${item.id}', this)">Hapus</button>
+              <div class="cloud-row-actions">
+                <button class="btn btn-load">Muat</button>
+                <button class="btn btn-delete">Hapus</button>
               </div>
             `;
+            // textContent, because the name is typed by a user
+            div.querySelector('strong').textContent = item.name;
+            div.querySelector('small').textContent = [item.sport, distStr, dateStr].filter(Boolean).join(' • ');
+            div.querySelector('.btn-load').addEventListener('click', () => loadCloudRoute(item.id));
+            div.querySelector('.btn-delete').addEventListener('click', (e) => deleteCloudRoute(item.id, e.target));
             cloudList.appendChild(div);
           });
         } catch(e) {
           cloudList.innerHTML = '<p style="text-align:center;color:var(--danger)">Gagal memuat data: ' + e.message + '</p>'; console.error(e);
         }
       });
-      cloudClose.addEventListener('click', () => cloudModal.style.display = 'none');
+      const closeCloud = () => { cloudModal.style.display = 'none'; };
+      cloudClose.addEventListener('click', closeCloud);
+      cloudModal.querySelector('.review-modal-backdrop').addEventListener('click', closeCloud);
     }
   }
 
-  window.loadCloudRoute = async (id) => {
+  async function loadCloudRoute(id) {
     try {
       showToast('Memuat rute...', 'success');
       const act = await window.FirebaseClient.getActivity(id);
-      if (act) {
-        state.sport = act.sport;
-        const selector = document.getElementById('sport-selector');
-        if(selector) selector.value = act.sport;
-        
-        state.lastGeneratedTps = act.tps;
-        state.originalRoute = act.tps.filter(t => t.position).map(t => [t.position.latitudeDegrees, t.position.longitudeDegrees]);
-        
-        const tps = act.tps;
-        const stats = calcStats(tps);
-        if (stats) {
-          const setHtml = (i, h) => { const el = document.getElementById(i); if (el) el.innerHTML = h; };
-          const setTxt = (i, t) => { const el = document.getElementById(i); if (el) el.textContent = t; };
+      if (!act) throw new Error('rute tidak ditemukan');
 
-          setHtml('mod-distance', `${stats.distanceKm.toFixed(2)}<span class="stat-unit">km</span>`);
-          setTxt('mod-duration', formatDuration(stats.totalTimeSec));
-          setTxt('mod-moving-time', formatDuration(stats.movingTimeSec));
-          
-          const fAvg = formatSpeedUI(stats.avgSpeedKmh);
-          setHtml('mod-avg-speed', `${fAvg.val}<span class="stat-unit">${fAvg.unit}</span>`);
-          
-          if (document.getElementById('mod-max-speed')) {
-            const fMax = formatSpeedUI(stats.maxSpeedKmh);
-            setHtml('mod-max-speed', `${fMax.val}<span class="stat-unit">${fMax.unit}</span>`);
-          }
+      setSport(act.sport);
+      MapPreview.setDrawMode(state.isDrawMode, state.sport);
+      showLoadedTrack(act.tps);
+      const stats = calcStats(act.tps);
+      if (stats && stats.avgSpeedKmh > 0) setTargetSpeed(stats.avgSpeedKmh);
+      displayModifiedStats(act.tps);
 
-          let totalHr = 0, countHr = 0;
-          tps.forEach(tp => {
-            if (tp.heartRateBpm) { totalHr += tp.heartRateBpm; countHr++; }
-          });
-          const avgHr = countHr > 0 ? Math.round(totalHr / countHr) : '--';
-          setHtml('mod-avg-hr', `${avgHr}<span class="stat-unit">bpm</span>`);
-        }
-
-        MapPreview.displayRoute(act.tps, 'modified');
-        const genBtn = document.getElementById('btn-generate');
-        if (genBtn) genBtn.disabled = false;
-        const modal = document.getElementById('cloud-modal');
-        if (modal) modal.style.display = 'none';
-        showToast('Rute berhasil dimuat!', 'success');
-      }
+      // Show the saved data itself, so it can be downloaded again without regenerating it
+      $('cloud-modal').style.display = 'none';
+      state.lastGeneratedTps = act.tps;
+      $('rv-activity-name').value = act.name;
+      openReviewModal(act.tps);
+      showToast('Rute berhasil dimuat!', 'success');
     } catch(e) {
       showToast('Gagal memuat rute: ' + e.message, 'error'); console.error(e);
     }
-  };
+  }
 
-  window.deleteCloudRoute = async (id, btn) => {
-    if(confirm('Yakin hapus rute ini?')) {
-      try {
-        btn.disabled = true;
-        await window.FirebaseClient.deleteActivity(id);
-        const row = btn.closest('div').parentElement;
-        if (row) row.remove();
-        showToast('Rute dihapus', 'success');
-      } catch(e) {
-        btn.disabled = false;
-        showToast('Gagal menghapus', 'error');
-      }
+  async function deleteCloudRoute(id, btn) {
+    if (!confirm('Yakin hapus rute ini?')) return;
+    try {
+      btn.disabled = true;
+      await window.FirebaseClient.deleteActivity(id);
+      btn.closest('.cloud-row').remove();
+      showToast('Rute dihapus', 'success');
+    } catch(e) {
+      btn.disabled = false;
+      showToast('Gagal menghapus', 'error');
     }
-  };
+  }
 
   document.addEventListener('DOMContentLoaded', init);
   return { init };

@@ -27,7 +27,13 @@ const MapPreview = (() => {
 
   let onRouteCalculated = null;
 
-  const OSRM_URL = 'https://router.project-osrm.org/route/v1';
+  // router.project-osrm.org only serves car routes (it ignores the profile), which sends
+  // runners around one-way streets. FOSSGIS hosts real foot and bike profiles.
+  const ROUTING_URL = 'https://routing.openstreetmap.de';
+
+  let currentSport = 'Biking';
+  let routeRequestId = 0;       // ignores responses of outdated routing requests
+  let hasUploadedBase = false;  // history[0] is an uploaded track, not a routed one
 
   function init(containerId, routeCallback) {
     onRouteCalculated = routeCallback;
@@ -37,18 +43,13 @@ const MapPreview = (() => {
       attributionControl: true,
     }).setView([-6.9, 107.64], 13);
 
-              const cartoLight = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OSM &copy; CARTO', subdomains: 'abcd', maxZoom: 19
-      });
-      const cartoDark = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OSM &copy; CARTO', subdomains: 'abcd', maxZoom: 19
-      });
-      const osmStandard = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OSM', maxZoom: 19
-      });
-      const baseMaps = { "Light (Carto)": cartoLight, "Dark (Carto)": cartoDark, "Standard (OSM)": osmStandard };
-      cartoLight.addTo(map);
-      L.control.layers(baseMaps, null, { position: 'bottomleft' }).addTo(map);
+    // The Carto basemaps now need an API key, so both styles use the standard OSM tiles
+    const osmUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const attribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | Routing: FOSSGIS';
+    const light = L.tileLayer(osmUrl, { attribution, maxZoom: 19 });
+    const dark = L.tileLayer(osmUrl, { attribution, maxZoom: 19, className: 'map-tiles-dark' });
+    (document.documentElement.getAttribute('data-theme') === 'dark' ? dark : light).addTo(map);
+    L.control.layers({ "Light": light, "Dark": dark }, null, { position: 'bottomleft' }).addTo(map);
 
     // Add Search Geocoder
     if (L.Control.Geocoder) {
@@ -78,24 +79,22 @@ const MapPreview = (() => {
     });
 
     // Freehand drawing events
-    map.on('mousedown', (e) => {
-      if (!freehandMode) return;
+    const startFreehand = (latlng) => {
       isDrawingFreehand = true;
-      freehandPoints = [e.latlng];
+      freehandPoints = [latlng];
       if (freehandTempLayer) map.removeLayer(freehandTempLayer);
       freehandTempLayer = L.polyline(freehandPoints, { color: '#fc4c02', weight: 4, dashArray: '5, 10' }).addTo(map);
-    });
+    };
 
-    map.on('mousemove', (e) => {
-      if (!isDrawingFreehand || !freehandMode) return;
-      freehandPoints.push(e.latlng);
+    const moveFreehand = (latlng) => {
+      freehandPoints.push(latlng);
       freehandTempLayer.setLatLngs(freehandPoints);
-    });
+    };
 
-    map.on('mouseup', (e) => {
+    const endFreehand = () => {
       if (!isDrawingFreehand || !freehandMode) return;
       isDrawingFreehand = false;
-      
+
       if (freehandPoints.length > 5) {
         // Convert Leaflet LatLng objects to plain {lat, lng} for simplifier
         const rawPoints = freehandPoints.map(p => ({ lat: p.lat, lng: p.lng }));
@@ -125,7 +124,22 @@ const MapPreview = (() => {
       freehandTempLayer = null;
       freehandPoints = [];
       setFreehandMode(false); // auto turn off after one shape
-    });
+    };
+
+    map.on('mousedown', (e) => { if (freehandMode) startFreehand(e.latlng); });
+    map.on('mousemove', (e) => { if (isDrawingFreehand && freehandMode) moveFreehand(e.latlng); });
+    document.addEventListener('mouseup', endFreehand);
+
+    // Touch screens do not send mousemove while a finger is dragging
+    const container = map.getContainer();
+    const onTouch = (handler) => (e) => {
+      if (!freehandMode || e.touches.length !== 1) return;
+      e.preventDefault();
+      handler(map.mouseEventToLatLng(e.touches[0]));
+    };
+    container.addEventListener('touchstart', onTouch(startFreehand), { passive: false });
+    container.addEventListener('touchmove', onTouch((latlng) => { if (isDrawingFreehand) moveFreehand(latlng); }), { passive: false });
+    container.addEventListener('touchend', endFreehand);
   }
   
   function saveHistory() {
@@ -156,10 +170,13 @@ const MapPreview = (() => {
   function restoreHistoryState() {
     waypoints = history[historyIndex].map(wp => ({...wp}));
     renderWaypoints();
-    if (waypoints.length >= 2) {
+    if (historyIndex === 0 && hasUploadedBase) {
+      clearRoutingLayer();
+      if (onRouteCalculated) onRouteCalculated({ restoreUploaded: true });
+    } else if (waypoints.length >= 2) {
       calculateRoute();
     } else {
-      if (routingRouteLayer) map.removeLayer(routingRouteLayer);
+      clearRoutingLayer();
       if (onRouteCalculated) onRouteCalculated(null);
     }
     updateUndoRedoUI();
@@ -195,18 +212,24 @@ const MapPreview = (() => {
     }
   }
 
-  function setDrawMode(enabled, sport = 'Biking') {
-    const wasDrawing = drawMode;
+  function setDrawMode(enabled, sport = currentSport) {
     drawMode = enabled;
+    currentSport = sport;
     if (!enabled) setFreehandMode(false);
-    if (map) map.getContainer().style.cursor = enabled ? 'crosshair' : '';
-    if (wasDrawing && !enabled && waypoints.length >= 2) calculateRoute(sport);
+    if (map) map.getContainer().classList.toggle('map-edit-mode', enabled);
+    // Waypoints can only be moved in draw mode, so scrolling past an uploaded route cannot change it
+    waypointMarkers.forEach(m => enabled ? m.dragging.enable() : m.dragging.disable());
+  }
+
+  function setSport(sport) {
+    currentSport = sport;
+    if (routingRouteLayer) calculateRoute();
   }
 
   function setSnapToRoads(enabled) {
     snapToRoads = enabled;
     // Recalculate route with new setting
-    if (waypoints.length >= 2) calculateRoute();
+    if (routingRouteLayer) calculateRoute();
   }
 
   function isSnapEnabled() {
@@ -214,7 +237,7 @@ const MapPreview = (() => {
   }
 
   function setFreehandMode(enabled) {
-    if (!drawMode) return;
+    if (enabled && !drawMode) return;
     freehandMode = enabled;
     if (map) {
       if (enabled) {
@@ -255,8 +278,15 @@ const MapPreview = (() => {
     history = [];
     historyIndex = -1;
     saveHistory();
+    hasUploadedBase = true;
     renderWaypoints();
-    if (routingRouteLayer) { map.removeLayer(routingRouteLayer); routingRouteLayer = null; }
+    clearRoutingLayer();
+  }
+
+  function clearRoutingLayer() {
+    routeRequestId++;
+    if (routingRouteLayer) map.removeLayer(routingRouteLayer);
+    routingRouteLayer = null;
   }
 
   function renderWaypoints() {
@@ -276,15 +306,17 @@ const MapPreview = (() => {
         icon,
         draggable: true,
       }).addTo(map);
+      if (!drawMode) marker.dragging.disable();
 
       // Context menu to delete point
       marker.on('contextmenu', () => {
+        if (!drawMode) return;
         waypoints.splice(index, 1);
         saveHistory();
         renderWaypoints();
         if(waypoints.length >= 2) calculateRoute();
-        else if (routingRouteLayer) {
-           map.removeLayer(routingRouteLayer);
+        else {
+           clearRoutingLayer();
            if (onRouteCalculated) onRouteCalculated(null);
         }
       });
@@ -300,8 +332,9 @@ const MapPreview = (() => {
     });
   }
 
-  async function calculateRoute(sport = 'Biking') {
+  async function calculateRoute() {
     if (waypoints.length < 2) return;
+    const requestId = ++routeRequestId;
 
     // If snap is disabled, use straight lines between waypoints
     if (!snapToRoads) {
@@ -309,16 +342,17 @@ const MapPreview = (() => {
       return;
     }
 
-    const profile = sport === 'Biking' ? 'bike' : 'foot';
+    const profile = currentSport === 'Biking' ? 'bike' : 'foot';
     const coords = waypoints.map(wp => `${wp.lng},${wp.lat}`).join(';');
-    const url = `${OSRM_URL}/${profile}/${coords}?overview=full&geometries=geojson&steps=true`;
+    const url = `${ROUTING_URL}/routed-${profile}/route/v1/${profile}/${coords}?overview=full&geometries=geojson`;
 
     try {
       const response = await fetch(url);
       const data = await response.json();
+      if (requestId !== routeRequestId) return;
 
       if (data.code !== 'Ok' || !data.routes || data.routes.length === 0) {
-        displayStraightRoute();
+        displayStraightRoute(true);
         return;
       }
 
@@ -338,11 +372,11 @@ const MapPreview = (() => {
         });
       }
     } catch (error) {
-      displayStraightRoute();
+      if (requestId === routeRequestId) displayStraightRoute(true);
     }
   }
 
-  function displayStraightRoute() {
+  function displayStraightRoute(snapFailed = false) {
     if (routingRouteLayer) map.removeLayer(routingRouteLayer);
     const coords = waypoints.map(wp => [wp.lat, wp.lng]);
     routingRouteLayer = L.polyline(coords, {
@@ -357,17 +391,18 @@ const MapPreview = (() => {
         );
       }
       onRouteCalculated({
-        coordinates: coords, distanceMeters: total, durationSeconds: 0,
+        coordinates: coords, distanceMeters: total, durationSeconds: 0, snapFailed,
       });
     }
   }
 
   function clearWaypoints() {
     waypoints = [];
-    history = [];
-    historyIndex = -1;
+    history = [[]];
+    historyIndex = 0;
+    hasUploadedBase = false;
     renderWaypoints();
-    if (routingRouteLayer) map.removeLayer(routingRouteLayer);
+    clearRoutingLayer();
     updateUndoRedoUI();
   }
 
@@ -381,7 +416,7 @@ const MapPreview = (() => {
   }
 
   return {
-    init, displayRoute, setDrawMode, setFreehandMode, setSnapToRoads, isSnapEnabled, addWaypoint, calculateRoute,
+    init, displayRoute, setDrawMode, setSport, setFreehandMode, setSnapToRoads, isSnapEnabled, addWaypoint, calculateRoute,
     clearWaypoints, clearRoutes, invalidateSize, loadWaypoints,
     undo, redo
   };
