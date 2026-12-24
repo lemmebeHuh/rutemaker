@@ -30,6 +30,37 @@ const RouteEngine = (() => {
   }
 
   /**
+   * Give every trackpoint a timestamp. Route files (e.g. GPX from a route planner)
+   * have positions but no <time>, and everything downstream needs valid times.
+   * If any time is missing, the whole timeline is rebuilt at a constant speed.
+   * @param {Array} trackpoints
+   * @param {number} speedKmh - Speed used to build the timeline
+   * @param {string} startTime - ISO 8601 time of the first trackpoint
+   * @returns {Array} The same trackpoints if all have valid times, otherwise timed copies
+   */
+  function ensureTimestamps(trackpoints, speedKmh, startTime) {
+    if (trackpoints.every(tp => tp.time && !isNaN(new Date(tp.time).getTime()))) return trackpoints;
+
+    const speedMs = speedKmh / 3.6;
+    let currentMs = new Date(startTime).getTime();
+
+    return trackpoints.map((tp, i) => {
+      const prev = trackpoints[i - 1];
+      if (prev && prev.position && tp.position) {
+        currentMs += haversineDistance(
+          prev.position.latitudeDegrees, prev.position.longitudeDegrees,
+          tp.position.latitudeDegrees, tp.position.longitudeDegrees
+        ) / speedMs * 1000;
+      }
+      return {
+        ...tp,
+        position: tp.position ? { ...tp.position } : null,
+        time: new Date(currentMs).toISOString().replace('.000Z', 'Z'),
+      };
+    });
+  }
+
+  /**
    * Scale speed of the entire activity.
    * Factor > 1 = faster (shorter time), Factor < 1 = slower (longer time).
    * @param {Array} trackpoints
@@ -488,6 +519,7 @@ const RouteEngine = (() => {
   // Public API
   return {
       timeShift,
+      ensureTimestamps,
       speedScale,
       trimRoute,
       reverseRoute,

@@ -24,6 +24,7 @@ window.FirebaseClient = {
         };
         if (tp.heartRateBpm) minTp.hr = tp.heartRateBpm;
         if (tp.cadence) minTp.cad = tp.cadence;
+        if (tp.runCadence) minTp.rcad = tp.runCadence;
         if (tp.power) minTp.p = tp.power;
         return minTp;
       });
@@ -84,6 +85,7 @@ window.FirebaseClient = {
           }
           if (minTp.hr) tp.heartRateBpm = minTp.hr;
           if (minTp.cad) tp.cadence = minTp.cad;
+          if (minTp.rcad) tp.runCadence = minTp.rcad;
           if (minTp.p) tp.power = minTp.p;
           return tp;
         });

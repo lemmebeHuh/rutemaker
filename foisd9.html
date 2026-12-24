@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
 <script>
   document.documentElement.style.display = 'none';
@@ -18,20 +20,21 @@
           alert('Password salah!');
         }
       };
+      document.getElementById('pwd-input').onkeydown = function(e) {
+        if (e.key === 'Enter') document.getElementById('pwd-btn').click();
+      };
     }
   });
 </script>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>ruteu. Admin - Route Engine</title>
   <meta name="description" content="Generate realistic TCX activity files for Strava. Upload existing routes or draw new ones with road-snapping.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet-control-geocoder/dist/Control.Geocoder.css" />
-  <link rel="stylesheet" href="css/style.css?v=7">
+  <link rel="stylesheet" href="css/style.css?v=8">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>R</text></svg>">
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
-<script src="js/firebase-client.js?v=15"></script>
+<script src="js/firebase-client.js?v=16"></script>
 </head>
 <body>
   <div class="app-container">
@@ -41,11 +44,13 @@
         <div><h1>Admin Panel</h1></div>
         <span class="version">v2.0</span>
       </div>
+      <div class="header-actions">
+        <button id="btn-cloud-routes" class="btn btn-outline btn-sm">&#9829;<span>Rute Tersimpan</span></button>
+        <button id="theme-toggle" class="btn btn-outline btn-sm" aria-label="Toggle dark mode"></button>
+        <button id="btn-settings" class="btn btn-outline btn-sm" aria-label="Settings">&#9881;&#65039;<span class="btn-label">Settings</span></button>
+      </div>
       <div class="mode-tabs">
-          <button id="btn-cloud-routes" class="btn btn-primary btn-sm" style="margin-right:8px; background:var(--primary); color:#000; font-weight:bold;">&#9829; Rute Tersimpan</button>
-        <button id="theme-toggle" class="btn btn-outline btn-sm" style="margin-right:8px;">?? Dark Mode</button>
-        <button id="btn-settings" class="btn btn-outline btn-sm" style="margin-right:8px;">âš™ï¸ Settings</button>
-        <button class="mode-tab active" data-mode="upload" id="tab-upload">Upload TCX</button>
+        <button class="mode-tab active" data-mode="upload" id="tab-upload">Upload TCX / GPX</button>
         <button class="mode-tab" data-mode="draw" id="tab-draw">Draw Route</button>
       </div>
     </header>
@@ -96,12 +101,13 @@
             </select>
           </div>
 
-          <div class="upload-zone" id="upload-zone">
+          <input type="file" id="file-input" class="visually-hidden" accept=".tcx,.gpx">
+          <label class="upload-zone" id="upload-zone" for="file-input">
             <span class="upload-icon">Upload</span>
-            <div class="upload-text">Drop TCX file here or click to browse</div>
-            <div class="upload-hint">.tcx or .gpx files from Strava, Garmin, etc.</div>
-          </div>
-          <input type="file" id="file-input" accept=".tcx,.gpx">
+            <span class="upload-text">Drop a TCX / GPX file here or tap to browse</span>
+            <span class="upload-hint">.tcx or .gpx files from Strava, Garmin, etc.</span>
+          </label>
+          <button class="btn btn-outline btn-sm btn-block" id="btn-edit-uploaded" style="display:none;">Edit This Route</button>
 
           <div class="strava-import-section" style="margin-top: 15px; border-top: 1px solid var(--border-glass); padding-top: 15px;">
             <div class="control-label" style="margin-bottom: 5px;">Import Route from Strava</div>
@@ -112,42 +118,39 @@
           </div>
 
           <div class="draw-mode-banner" id="draw-mode-banner">
-            Click map to add waypoints. Right-click marker to remove.
+            Tap the map to add waypoints and drag them to move. Long-press (or right-click) a waypoint to remove it. Tap Clear to start a new route.
           </div>
 
           <div id="draw-controls" style="display:none; margin-top:12px;">
-            <div style="display:flex; gap:8px;">
-              <button class="btn btn-outline btn-sm btn-block" id="btn-edit-uploaded" style="display:none;">Edit This Route</button>
-            </div>
             <div class="route-info" id="route-info">
               Route: <span class="route-distance" id="route-distance">0 km</span>
             </div>
           </div>
         </div>
 
-        <div class="controls-panel glass-panel" id="controls-panel" style="margin-top: var(--space-md);">
+        <div class="controls-panel glass-panel" id="controls-panel">
           <div class="panel-title"> Modifications</div>
           
           <div class="accordion">
             <!-- Time & Speed -->
             <div class="accordion-item active">
-              <button class="accordion-header">Time & Speed</button>
+              <button class="accordion-header" aria-expanded="true">Time & Speed</button>
               <div class="accordion-content">
                 <div class="control-group">
                   <div class="control-label"><span>Start Date & Time</span></div>
                   <input type="datetime-local" id="ctrl-start-time">
                 </div>
-                <div class="control-group" style="align-items: center;">
+                <div class="control-group">
                     <div class="control-label">Target Speed (km/h) / Pace (min/km)</div>
-                    <input type="number" id="ctrl-target-speed" min="1" max="100" step="0.1" value="25" style="width: 80px; padding: 4px; border: 1px solid var(--border-glass); border-radius: 4px; background: var(--bg-tertiary); color: var(--text-primary); text-align: center;">
+                    <input type="number" id="ctrl-target-speed" min="1" max="100" step="0.1" value="25" class="num-input">
                     </div>
-                  <div class="control-group" style="align-items: center;">
+                  <div class="control-group">
                       <div class="control-label">Max Speed (km/h) <small style="color:var(--text-muted);">(Opt)</small></div>
-                    <input type="number" id="ctrl-max-speed" min="1" max="150" step="0.1" value="" placeholder="Auto" style="width: 80px; padding: 4px; border: 1px solid var(--border-glass); border-radius: 4px; background: var(--bg-tertiary); color: var(--text-primary); text-align: center;">
+                    <input type="number" id="ctrl-max-speed" min="1" max="150" step="0.1" value="" placeholder="Auto" class="num-input">
                   </div>
-                  <div class="control-group" style="align-items: center;">
+                  <div class="control-group">
                       <div class="control-label">Berat Badan (kg) <small style="color:var(--text-muted);">(Opt)</small></div>
-                    <input type="number" id="ctrl-weight" min="30" max="150" step="1" value="70" style="width: 80px; padding: 4px; border: 1px solid var(--border-glass); border-radius: 4px; background: rgba(0,0,0,0.2); color: white;">
+                    <input type="number" id="ctrl-weight" min="30" max="150" step="1" value="70" class="num-input">
                   </div>
                   <div class="control-group" style="flex-direction: column; align-items: flex-start; margin-top: 8px;">
                       <div class="control-label" style="margin-bottom: 5px;">Pause Handling</div>
@@ -161,7 +164,7 @@
 
             <!-- Route Adjustments -->
             <div class="accordion-item">
-              <button class="accordion-header">Route Adjustments</button>
+              <button class="accordion-header" aria-expanded="false">Route Adjustments</button>
               <div class="accordion-content">
                 <div class="control-group">
                   <label class="toggle-switch">
@@ -180,7 +183,7 @@
                 </div>
                 <div class="control-group">
                   <div class="control-label"><span>Loop Count</span></div>
-                  <input type="number" id="ctrl-loop-count" min="1" step="1" value="1" style="width: 80px; text-align: right;">
+                  <input type="number" id="ctrl-loop-count" min="1" step="1" value="1" class="num-input">
                 </div>
                 <div class="control-group">
                   <div class="control-label"><span>Elevation Offset</span><span class="control-value" id="elev-offset-value">0m</span></div>
@@ -191,7 +194,7 @@
 
             <!-- Realism Engine -->
             <div class="accordion-item">
-              <button class="accordion-header">Realism Engine</button>
+              <button class="accordion-header" aria-expanded="false">Realism Engine</button>
               <div class="accordion-content">
                 <div class="control-group" id="pacing-group">
                   <div class="control-label"><span>Pacing Strategy</span></div>
@@ -236,7 +239,7 @@
 
             <!-- Heart Rate -->
             <div class="accordion-item">
-              <button class="accordion-header">Heart Rate</button>
+              <button class="accordion-header" aria-expanded="false">Heart Rate</button>
               <div class="accordion-content hr-settings">
                 <div class="control-group">
                   <label class="toggle-switch">
@@ -279,7 +282,7 @@
 
             <!-- Cadence & Power -->
             <div class="accordion-item">
-              <button class="accordion-header">Cadence & Power</button>
+              <button class="accordion-header" aria-expanded="false">Cadence & Power</button>
               <div class="accordion-content">
                 <div class="control-group">
                   <label class="toggle-switch">
@@ -296,9 +299,9 @@
                   </label>
                 </div>
                 <div id="power-controls" style="display:none;">
-                  <div class="control-group" style="align-items: center;">
+                  <div class="control-group">
                     <div class="control-label">Rider Weight (kg)</div>
-                    <input type="number" id="ctrl-rider-weight" min="40" max="150" step="1" value="72" style="width: 80px; padding: 4px; border: 1px solid var(--border-glass); border-radius: 4px; background: var(--bg-tertiary); color: var(--text-primary); text-align: center;">
+                    <input type="number" id="ctrl-rider-weight" min="40" max="150" step="1" value="72" class="num-input">
                   </div>
                 </div>
               </div>
@@ -313,9 +316,11 @@
               <option value="tcx">.TCX (Legacy XML)</option>
             </select>
           </div>
-          <button class="btn btn-success btn-lg btn-block btn-generate" id="btn-generate" disabled style="margin-top:10px;">
-            Generate & Review
-          </button>
+          <div class="generate-bar">
+            <button class="btn btn-success btn-lg btn-block btn-generate" id="btn-generate" disabled>
+              Generate & Review
+            </button>
+          </div>
         </div>
       </div>
 
@@ -328,15 +333,15 @@
             <div class="map-toolbar">
               <button class="btn btn-outline btn-sm" id="btn-freehand" title="Draw freehand shape" style="display:none;">Freehand</button><button class="btn btn-outline btn-sm" id="btn-undo" title="Undo" disabled>Undo</button>
               <button class="btn btn-outline btn-sm" id="btn-redo" title="Redo" disabled>Redo</button>
-              <button class="btn btn-outline btn-sm" id="btn-snap-roads" title="Toggle road snapping" style="display:none;">Snap: ON</button>
-              <button class="btn btn-outline btn-sm" id="btn-clear-waypoints" style="margin-left: 8px;">Clear</button>
+              <button class="btn btn-outline btn-sm active" id="btn-snap-roads" title="Toggle road snapping" style="display:none;">Snap: ON</button>
+              <button class="btn btn-outline btn-sm" id="btn-clear-waypoints">Clear</button>
             </div>
           </div>
         </div>
 
-        <div class="stats-panel glass-panel" style="margin-top: var(--space-md);">
-          <div style="display:flex; justify-content:space-between;">
-            <div style="flex:1;">
+        <div class="stats-panel glass-panel">
+          <div class="stats-columns">
+            <div>
               <div class="panel-title"> Original Stats</div>
               <div class="stats-grid" id="original-stats">
                 <div class="stat-card"><div class="stat-label">Dist</div><div class="stat-value" id="stat-distance">--<span class="stat-unit">km</span></div></div>
@@ -347,8 +352,7 @@
                 <div class="stat-card"><div class="stat-label">Elev</div><div class="stat-value" id="stat-elev-gain">--<span class="stat-unit">m</span></div></div>
               </div>
             </div>
-            <div style="width:1px; background:var(--border-glass); margin:0 var(--space-md);"></div>
-            <div style="flex:1;">
+            <div>
               <div class="panel-title"> Modified Preview</div>
               <div class="stats-grid" id="modified-stats">
                 <div class="stat-card modified"><div class="stat-label">Dist</div><div class="stat-value" id="mod-distance">--<span class="stat-unit">km</span></div></div>
@@ -363,7 +367,6 @@
         </div>
       </div>
     </div>
-  </div>
     <!-- End of main grid -->
     <div class="status-bar">
       <div class="status-left"><div class="status-indicator"><div class="status-dot"></div><span id="status-text">Ready</span></div></div>
@@ -376,7 +379,7 @@
 
   <!-- Settings Modal -->
   <div id="settings-modal" class="modal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999; align-items:center; justify-content:center;">
-    <div class="modal-content glass-panel" style="width: 400px; padding: 20px;">
+    <div class="modal-content">
       <h3 style="margin-top:0;">Settings</h3>
       <div class="control-group" style="flex-direction: column; align-items: flex-start; margin-bottom: 16px;">
         <div class="control-label" style="margin-bottom: 5px;">Aturan HR Pace 5:01–5:50/km (Client Pricing)</div>
@@ -538,8 +541,8 @@
       </div>
 
       <div class="review-modal-footer">
-          <input type="text" id="rv-activity-name" placeholder="Nama Aktivitas..." style="padding: 8px; border-radius: 4px; border: 1px solid var(--border-glass); background: rgba(0,0,0,0.2); color: white; width: 150px; margin-right: auto;">
-          <button class="btn btn-success" id="rv-save-cloud" style="margin-right: 10px;">&#128190; Save Cloud</button>
+        <input type="text" id="rv-activity-name" placeholder="Nama Aktivitas...">
+        <button class="btn btn-outline" id="rv-save-cloud">&#128190; Save Cloud</button>
         <button class="btn btn-outline" id="btn-review-back">Kembali & Sesuaikan</button>
         <button class="btn btn-success btn-lg" id="btn-review-download">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -553,28 +556,28 @@
   <script src="https://unpkg.com/leaflet-control-geocoder/dist/Control.Geocoder.js"></script>
   <script src="js/route-simplifier.js"></script>
   <script src="js/tcx-parser.js"></script>
-  <script src="js/gpx-parser.js"></script>
+  <script src="js/gpx-parser.js?v=2"></script>
   <script src="js/vendor/fit-writer.js"></script>
   <script src="js/tcx-generator.js?v=5"></script>
   <script src="js/fit-generator.js?v=2"></script>
-  <script src="js/route-engine.js"></script>
+  <script src="js/route-engine.js?v=2"></script>
   <script src="js/realism-engine.js?v=5"></script>
   <script src="js/heart-rate-engine.js?v=5"></script>
   <script src="js/cadence-engine.js"></script>
   <script src="js/power-engine.js"></script>
-  <script src="js/map-preview.js?v=4"></script>
+  <script src="js/map-preview.js?v=6"></script>
   <script src="js/strava-api.js"></script>
   <script src="js/clone-engine.js"></script>
-  <script src="js/app.js?v=19"></script>
+  <script src="js/app.js?v=21"></script>
 
 <!-- Cloud Routes Modal -->
 <div class="review-modal" id="cloud-modal" style="display: none;">
   <div class="review-modal-backdrop"></div>
-  <div class="review-modal-container" style="max-width: 700px; display: flex; flex-direction: column; margin: auto;">
+  <div class="review-modal-container">
     <div class="review-modal-header">
       <div class="review-modal-title">&#9829; Rute Tersimpan di Cloud</div>
     </div>
-    <div class="review-modal-body" style="max-height: 60vh; padding: 15px;">
+    <div class="review-modal-body" style="padding: 15px;">
       <div id="cloud-routes-list" style="display: flex; flex-direction: column; gap: 10px;">
         <p style="text-align:center; color: var(--text-muted);">Memuat data...</p>
       </div>
