@@ -1,6 +1,6 @@
-# FakeStrava (TCX Activity Forge)
 
-FakeStrava adalah aplikasi berbasis web (client-side) yang dirancang untuk memanipulasi, menggambar, dan menghasilkan file aktivitas olahraga realistis berformat `.tcx` atau `.gpx`. File hasil *generate* ini dapat diunggah ke platform seperti Strava, Garmin Connect, atau layanan pelacakan kebugaran lainnya, dan akan terlihat seperti aktivitas asli yang direkam menggunakan *smartwatch* atau *GPS tracker*.
+
+aplikasi berbasis web (client-side) yang dirancang untuk memanipulasi, menggambar, dan menghasilkan file aktivitas olahraga realistis berformat `.tcx` atau `.gpx`. File hasil *generate* ini dapat diunggah ke platform seperti Strava, Garmin Connect, atau layanan pelacakan kebugaran lainnya, dan akan terlihat seperti aktivitas asli yang direkam menggunakan *smartwatch* atau *GPS tracker*.
 
 ---
 
