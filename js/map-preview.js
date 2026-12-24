@@ -196,10 +196,11 @@ const MapPreview = (() => {
   }
 
   function setDrawMode(enabled, sport = 'Biking') {
+    const wasDrawing = drawMode;
     drawMode = enabled;
     if (!enabled) setFreehandMode(false);
     if (map) map.getContainer().style.cursor = enabled ? 'crosshair' : '';
-    if (!enabled && waypoints.length >= 2) calculateRoute(sport);
+    if (wasDrawing && !enabled && waypoints.length >= 2) calculateRoute(sport);
   }
 
   function setSnapToRoads(enabled) {
@@ -244,13 +245,18 @@ const MapPreview = (() => {
     }
   }
   
+  /**
+   * Show editable waypoints for an uploaded file. Does not calculate a route: that
+   * would replace the uploaded track with a road-snapped detour through these few
+   * waypoints. The route is only recalculated once the user edits a waypoint.
+   */
   function loadWaypoints(newWaypoints) {
     waypoints = newWaypoints;
     history = [];
     historyIndex = -1;
     saveHistory();
     renderWaypoints();
-    calculateRoute();
+    if (routingRouteLayer) { map.removeLayer(routingRouteLayer); routingRouteLayer = null; }
   }
 
   function renderWaypoints() {

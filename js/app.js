@@ -293,8 +293,6 @@ const App = (() => {
           }
         }
 
-        displayOriginalStats();
-        
         const summary = state.parsedData.activities[0].summary;
         let calculatedSpeed = summary.avgSpeed * 3.6;
         if (calculatedSpeed <= 0) {
@@ -303,7 +301,14 @@ const App = (() => {
             else if (fileSport === 'Walking') calculatedSpeed = 5;
             else calculatedSpeed = 25;
         }
-        
+
+        // Route-only files have no <time>: build a timeline from the chosen start time
+        const startInput = new Date($('ctrl-start-time').value);
+        const startTime = (isNaN(startInput.getTime()) ? new Date() : startInput).toISOString();
+        state.originalTrackpoints = RouteEngine.ensureTimestamps(state.originalTrackpoints, calculatedSpeed, startTime);
+
+        displayOriginalStats();
+
         const avgSpd = calculatedSpeed.toFixed(1);
         $('ctrl-target-speed').value = avgSpd;
         
@@ -443,6 +448,8 @@ const App = (() => {
     }
 
     sourceData.activities[0].laps[0].tracks[0].trackpoints = tps;
+    sourceData.activities[0].id = tps[0].time;
+    sourceData.activities[0].laps[0].startTime = tps[0].time;
 
     // Calculate calories to inject into the sourceData before generating TCX/FIT
     const stats = calcStats(tps);

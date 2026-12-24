@@ -82,7 +82,7 @@ const GPXParser = (() => {
 
     return {
       sport,
-      id: (laps.length > 0 && laps[0].startTime) ? laps[0].startTime : new Date().toISOString(),
+      id: lap.startTime || new Date().toISOString(),
       laps: [lap],
       summary: computeActivitySummary([lap]),
     };
